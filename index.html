@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>無限迷宮オートバトル</title>
+<meta name="claude:search" content="テキストで進むオートバトルRPG。自動で迷宮を潜り、落ちた装備をその場で付け替えるか捨てるかを選び、倒れるたびに装備を一つ強化する。無限に遊べるハクスラ風の放置系ゲーム。">
+<link href="https://fonts.googleapis.com/css2?family=DotGothic16&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#e8ecf3;--panel:#fff;--ink:#1c2440;--sub:#5b6486;--line:#b9c1d8;--hp:#c2364f;--gold:#8a6100;--r1:#1d7a4c;--r2:#2463c4;--r3:#8a3fc0;--r4:#b35300;--r5:#d6246e;--r6:#0a8f9a;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#141a33;--panel:#1d2547;--ink:#e6e9f7;--sub:#9aa3c8;--line:#3b4676;--hp:#ff6b81;--gold:#ffcf5c;--r1:#5ed69a;--r2:#72aaff;--r3:#d093ff;--r4:#ffa04d;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#141a33;--panel:#1d2547;--ink:#e6e9f7;--sub:#9aa3c8;--line:#3b4676;--hp:#ff6b81;--gold:#ffcf5c;--r1:#5ed69a;--r2:#72aaff;--r3:#d093ff;--r4:#ffa04d;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 DotGothic16,"Hiragino Kaku Gothic ProN",sans-serif}
+main{max-width:640px;margin:auto;padding:14px}
+h1{font-size:20px;margin:0}
+.box{background:var(--panel);border:2px solid var(--line);outline:2px solid var(--panel);padding:10px 12px;margin-top:12px}
+.row{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center}
+.bar{height:10px;border:1px solid var(--line);margin:2px 0 6px}
+.bar i{display:block;height:100%;background:var(--hp)}
+#log{height:190px;overflow:auto;font-size:14px}
+.sub{color:var(--sub);font-size:13px}
+.r0{color:var(--ink)}.r1{color:var(--r1)}.r2{color:var(--r2)}.r3{color:var(--r3)}.r4{color:var(--r4)}.r5{color:var(--r5);font-weight:bold}.r6{color:var(--r6);font-weight:bold;text-shadow:0 0 6px}
+.bless{font-size:19px;font-weight:bold;text-align:center;color:var(--gold);animation:pop .45s ease-out;text-shadow:0 0 8px}
+.hot{background:linear-gradient(90deg,#f0285a,#ff9500,#d9b800,#18b861,#1d9bf0,#a845f0,#f0285a);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;text-shadow:none;animation:pop .45s ease-out,flow 1s linear infinite}
+.max{font-size:22px;filter:drop-shadow(0 0 5px #ffb300)}
+@keyframes pop{0%{transform:scale(.4)}60%{transform:scale(1.25)}100%{transform:scale(1)}}
+@keyframes flow{to{background-position:200% 0}}
+@media(prefers-reduced-motion:reduce){.bless{animation:none}}.g{color:var(--gold)}.d{color:var(--hp)}
+button{font:inherit;color:var(--ink);background:var(--panel);border:2px solid var(--line);padding:6px 12px;cursor:pointer}
+button:hover,button:focus-visible{border-color:var(--gold);outline:none}
+ul{list-style:none;margin:0;padding:0}
+li{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:5px 0;border-bottom:1px dashed var(--line)}
+li:last-child{border:0}
+#ev{border-color:var(--gold)}
+#ev[hidden]{display:none}
+@media(min-width:600px){main{max-width:1000px}.cols{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:14px;align-items:start}}
+.one{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#foe{height:62px;overflow:hidden}
+li>div{min-width:0;overflow-wrap:anywhere}li button{flex:none}
+.cmp{overflow-wrap:anywhere;display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:8px 0}
+</style>
+</head>
+<body>
+<main>
+<div class="row"><h1>無限迷宮</h1><span class="sub" id="rec"></span></div>
+<div class="cols"><div>
+<div class="box"><div id="stat"></div><div id="foe"></div></div>
+<div class="box" id="ev" hidden aria-live="polite"></div>
+<div class="box" id="log"></div>
+<div class="row" style="margin-top:12px"><span><button id="pause"></button> <button id="speed"></button> <b class="d" id="new"></b></span><button id="reset">最初からやり直す</button></div>
+<label class="box" style="display:block"><input type="checkbox" id="auto"> 完全下位互換のアイテムを自動で捨てる</label>
+<label class="box" style="display:block"><input type="checkbox" id="fast"> 祝福イベントを倍速する（オフでゆっくり）</label>
+<label class="box" style="display:block"><input type="checkbox" id="noEnh"> 死亡時に強化しない（すぐ再出発）　<b class="g">強化ストック +<span id="stock">0</span></b></label>
+<label class="box" style="display:block"><input type="checkbox" id="dropAll"> 拾ったアイテムを全部捨てる</label>
+<label class="box" style="display:block"><input type="checkbox" id="skip"> 3ターンを超えたら戦闘を省略する</label>
+<div class="box"><b>セーブコード</b> <span class="sub" id="msg" aria-live="polite"></span>
+<textarea id="code" rows="3" style="width:100%;font:12px monospace;color:var(--ink);background:var(--bg);border:1px solid var(--line)" placeholder="続きから遊ぶには、ここにコードを貼り付けて「読み込む」"></textarea>
+<button id="exp">書き出してコピー</button> <button id="imp">読み込む</button></div>
+</div>
+<div class="box"><b>装備</b><ul id="gear"></ul></div>
+</div>
+</main>
+<script>
+const SLOTS=["武器","盾","兜","鎧","靴","指輪","服","首輪","腕"];
+const ORDER=[0,1,2,7,6,3,8,4,5];
+const BASES=[["剣","斧","槍","刀","大剣","短剣","戦鎚","弓","杖","鎌"],["円盾","大盾","木盾","凧盾","塔盾","魔鏡の盾","小盾"],["兜","頭巾","冠","仮面","鉢金","三角帽","角兜"],["鎖帷子","板金鎧","革鎧","胸当て","大鎧","鱗鎧","外套鎧"],["長靴","具足","サンダル","鉄靴","足袋","翼靴","脚絆"],["指輪","護符の輪","印章","宝玉の指輪","骨の指輪","誓約の指輪"],["肌着","胴着","法衣","襦袢","絹衣","鎖シャツ","道着"],["首輪","首飾り","チョーカー","勾玉","ロケット","数珠","襟巻"],["籠手","腕輪","手甲","革手袋","爪甲","数珠腕輪","腕章"]];
+const RAR=[["並の",1],["良質な",1.3],["希少な",1.7],["英雄の",2.3],["伝説の",3.2],["神話の",4.5],["創世の",6.5]];
+const STATS=[{atk:6},{def:2,hp:10},{hp:25,def:1,cap:30},{def:3,hp:20,cap:60},{def:1.5,hp:10,crit:3,regen:3},{atk:2,drain:2,regen:2},{def:1,hp:15,ench:5,regen:4},{hp:10,rare:8,cap:80},{atk:2,def:1}];
+const NAMES={atk:"攻撃",def:"防御",hp:"体力",crit:"会心%",drain:"吸収%"};
+const FOES=["スライム","大ネズミ","ゴブリン","骸骨兵","オーク","亡霊","石像","魔犬","リザードマン","黒騎士"];
+const KEY="mugen-v1";
+// [接頭辞, 能力, 値]
+const PRE=[["猛き","atkP",8],["灼熱の","atkP",10],["堅牢な","defP",10],["氷結の","defP",12],["巨人の","hpP",10],["不屈の","hpP",8],["鋭利な","crit",2],["雷鳴の","crit",3],["吸血の","drain",1],["貪欲な","drain",1.5],["幸運の","rare",10],["黄金の","rare",15],["神秘の","ench",8],["魔導の","ench",12],["勇猛な","atkP",9],["竜殺しの","atkP",14],["狂戦士の","atkP",12],["鉄壁の","defP",14],["聖なる","defP",11],["大地の","hpP",12],["不死鳥の","hpP",15],["疾風の","crit",2.5],["死神の","crit",4],["深紅の","drain",2],["月光の","rare",12],["賢者の","ench",10],["必殺の","crit",6],["暴食の","drain",3],["癒しの","regenP",10],["再生の","regenP",15],["湧泉の","capP",12],["無尽蔵の","capP",18]];
+Object.assign(NAMES,{regen:"自動回復",cap:"回復上限",regenP:"自動回復+%",capP:"回復上限+%",rare:"レア率+%",ench:"エンチャ率+%",atkP:"攻撃+%",defP:"防御+%",hpP:"体力+%"});
+let last=null;
+const $=id=>document.getElementById(id);
+const rnd=n=>Math.floor(Math.random()*n);
+const UNITS="万 億 兆 京 垓 秭 穣 溝 澗 正 載 極 恒河沙 阿僧祇 那由他 不可思議 無量大数".split(" ");
+const fmt=n=>{if(n<10000)return String(Math.round(n));const e=Math.floor(Math.log10(n)/4);
+  if(!(e<=UNITS.length))return isFinite(n)?n.toExponential(2):"∞";const v=n/10**(e*4);return +v.toFixed(v<10?2:v<100?1:0)+UNITS[e-1]};
+let S,foe,pending=null,paused=false,speed=1,timer;
+
+function fresh(){return{floor:1,best:1,deaths:0,hp:100,dead:false,gear:[{slot:0,base:"錆びた剣",r:0,lv:1,plus:0},null,null,null,null,null]}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify({S,pending}))}catch(e){}}
+function load(){try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&d.S){S=d.S;pending=d.pending;return}}catch(e){}S=fresh()}
+
+function vals(it){const o={},m=Math.pow(1.08,it.lv-1)*RAR[it.r][1]*Math.pow(1.15,it.plus);
+  for(const[k,v]of Object.entries(STATS[it.slot]))o[k]=["crit","drain","rare","ench"].includes(k)?v+it.r+it.plus*.5:v*m;for(const i of it.pre||[]){const[,k,v]=PRE[i];o[k]=(o[k]||0)+v*(1+it.plus*.05)}
+  return o}
+function total(){const t={atk:10,def:2,hp:100,crit:5,drain:0,rare:0,ench:0,regen:0,cap:0};
+  for(const it of S.gear)if(it)for(const[k,v]of Object.entries(vals(it)))t[k]=(t[k]||0)+v;
+  for(const[k,v]of Object.entries(S.soul||{}))t[k]=(t[k]||0)+v;
+  for(const k of ["atk","def","hp"])t[k]*=1+(t[k+"P"]||0)/100;
+  t.regen=(t.hp*.15+t.regen)*(1+(t.regenP||0)/100);t.cap=(t.hp*10+t.cap)*(1+(t.capP||0)/100);return t}
+const name=it=>`<span class="r${it.r}">${(it.pre||[]).map(i=>PRE[i][0]).join("")}${it.base}${it.plus?" +"+it.plus:""}</span>`;
+const desc=it=>Object.entries(vals(it)).map(([k,v])=>`${NAMES[k]} ${v<100?+v.toFixed(1):fmt(v)}`).join("　");
+
+function log(h){const l=$("log");l.insertAdjacentHTML("beforeend",`<div>${h}</div>`);while(l.children.length>60)l.firstChild.remove();l.scrollTop=l.scrollHeight}
+function spawn(){const f=S.floor,boss=f%10==0,g=Math.pow(1.095,f-1),b=boss?2.5:1;
+  foe={name:(boss?"階層主 ":"")+FOES[boss?9:rnd(Math.min(9,2+Math.floor(f/3)))],boss,max:30*g*b,hp:30*g*b,atk:6*g*(boss?1.4:1),def:1.2*g};
+  log(`<span class="sub">${f}階</span>　${foe.name}が現れた`)}
+const dmg=(a,d)=>Math.max(1,a*a/(a+d)*(.85+Math.random()*.3));
+
+function heal(t,n){const a=Math.max(0,Math.min(n,t.cap-(S.healed||0),t.hp-S.hp));S.hp+=a;S.healed=(S.healed||0)+a}
+function die(){S.hp=0;S.dead=true;S.deaths++;foe=null;log(`<span class="d">あなたは${S.floor}階で倒れた…</span>`);if(S.noEnh)restart()}
+// ここまでの平均値で、先にHPが尽きる側を決める
+function resolve(t){const n=foe.n,D=(foe.dealt||1)/n,E=Math.max(1e-9,(foe.taken||0)/n),h=Math.min((foe.drained||0)/n,E),
+  room=Math.max(0,t.cap-(S.healed||0)),need=Math.ceil(foe.hp/D),
+  live=h>0&&E>h&&S.hp/(E-h)<=room/h?S.hp/(E-h):(S.hp+room)/E;
+  if(need<=Math.ceil(live)){const used=Math.min(room,need*h);S.hp=Math.max(1,Math.min(t.hp,S.hp-(need-1)*E+used));S.healed=(S.healed||0)+used;
+    foe.hp=0;log(`<b class="g">⏭ 戦闘を省略：勝利</b>`);win(t)}
+  else{log(`<b class="d">⏭ 戦闘を省略：敗北</b>`);die()}}
+function turn(){
+  if(paused||pending)return;
+  if(S.dead){if(!bonus()){restart();save();draw()}return}
+  if(S.chain){if(S.chain.end)S.chain=null;else chainStep();save();return draw()}
+  if(!foe){spawn();return draw()}
+  foe.n=(foe.n||0)+1;const t=total(),crit=Math.floor(t.crit/100)+(Math.random()*100<t.crit%100?1:0),d=dmg(t.atk,foe.def)*(1+crit);
+  foe.hp-=d;foe.dealt=(foe.dealt||0)+d;foe.drained=(foe.drained||0)+d*t.drain/100;heal(t,d*t.drain/100);
+  log(`${crit?'<span class="g">会心の一撃！（×'+(1+crit)+'）</span> ':""}あなたの攻撃。${fmt(d)}のダメージ`);
+  if(foe.hp<=0)win(t);else{
+    const e=dmg(foe.atk,t.def);foe.taken=(foe.taken||0)+e;S.hp-=e;log(`<span class="d">${foe.name}の反撃。${fmt(e)}を受けた</span>`);
+    if(S.hp<=0)die();else if(S.skip&&foe.n>=3)resolve(t)
+  }
+  save();draw()
+}
+function win(t){
+  log(`${foe.name}を倒した`);
+  if(foe.boss||Math.random()<.35){
+    const x=(Math.random()*100-(foe.boss?30:0))/(1+t.rare/100),r=x<.1?6:x<.4?5:x<1.5?4:x<5?3:x<16?2:x<42?1:0,slot=rnd(SLOTS.length);
+    pending={slot,base:BASES[slot][rnd(BASES[slot].length)],r,lv:S.floor,plus:0,pre:[]};
+    const y=Math.random();for(let n=(y<.4?0:y<.8?1:y<.95?2:3)+(foe.boss?1:0)+Math.floor(t.ench/100+Math.random());n>0;n--)pending.pre.push(rnd(PRE.length));
+    log(`${name(pending)}が落ちた！`);
+    if(S.dropAll||(S.auto&&inferior(pending)))choose(false)}
+  const bless=Math.random();if(bless<.065)S.chain={n:0,smith:bless>=.04&&bless<.06,war:bless>=.06};
+  S.floor++;S.best=Math.max(S.best,S.floor);heal(t,t.regen);foe=null
+}
+function inferior(it){const cur=S.gear[it.slot];if(!cur)return false;
+  const a=vals(it),b=vals(cur);return Object.keys(a).every(k=>a[k]<=(b[k]||0))}
+function absorb(c){const own=S.gear.map((it,i)=>it?i:-1).filter(i=>i>=0);
+  if(c.n||own.length<2){S.chain=null;return}
+  const i=own[rnd(own.length)],it=S.gear[i];S.soul=S.soul||{};
+  for(const[k,v]of Object.entries(vals(it)))S.soul[k]=(S.soul[k]||0)+v;
+  S.gear[i]=null;S.souls=(S.souls||0)+1;c.n=1;c.end=true;c.name=name(it);
+  log(`<span class="g">⚔️ 戦神の祝福！ ${c.name} を身体に取り込んだ（${desc(it)}）</span>`)}
+function chainStep(){const c=S.chain;if(c.war)return absorb(c);
+  if(!c.n){const own=S.gear.map((it,i)=>it?i:-1).filter(i=>i>=0);c.i=own[rnd(own.length)];log(`<span class="g">${c.smith?"⚒️ 鍛冶神":"✨ 女神"}の祝福が降りそそぐ！</span>`)}
+  const it=S.gear[c.i],p=rnd(PRE.length),before=total().hp;
+  if(c.smith)it.plus++;else(it.pre=it.pre||[]).unshift(p);c.n++;S.hp+=Math.max(0,total().hp-before);
+  log(`<span class="g">${c.n}連！${c.smith?`強化値が +${it.plus} になった`:`「${PRE[p][0]}」が付いた`}</span>　${name(it)}`);
+  c.end=Math.random()>=.6;if(c.end)log(`<span class="g">${c.smith?"鍛冶神":"女神"}の祝福が終わった（${c.n}連）</span>`)}
+function choose(take){
+  if(!pending)return;
+  if(take){const before=total().hp;S.gear[pending.slot]=pending;const after=total().hp;S.hp=Math.max(1,Math.min(after,S.hp+Math.max(0,after-before)));log(`${name(pending)}を装備した`)}
+  else{const n=pending.r+1;S.stock=(S.stock||0)+n;log(`${name(pending)}を捨てた（強化ポイント+${n}）`)}
+  pending=null;save();draw()
+}
+function checkpoint(){return Math.floor(S.best/100)*100||1}
+function bonus(){return Math.max(1,Math.floor((S.stock||0)/10))}
+function restart(){S.healed=0;S.dead=false;S.floor=checkpoint();S.hp=total().hp;log(`${S.floor}階から再出発`)}
+function enhance(i){
+  if(!S.dead||!S.gear[i])return;
+  S.gear[i].plus+=bonus();S.stock=(S.stock||0)%10;S.healed=0;S.dead=false;S.floor=checkpoint();S.hp=total().hp;
+  log(`<span class="g">${name(S.gear[i])}に強化した。${S.floor}階から再出発！</span>`);save();draw()
+}
+function card(label,it){return`<div><div class="sub">${label}</div>${it?name(it)+`<div class="sub">${RAR[it.r][0]}品質・${it.lv}階産<br>${desc(it)}</div>`:"なし"}</div>`}
+let shown="";
+function draw(){
+  const t=total();S.hp=Math.min(S.hp,t.hp);
+  $("rec").textContent=`最高 ${S.best}階 / 死亡 ${S.deaths}回 / 再開 ${checkpoint()}階`;
+  $("stat").innerHTML=`<div class="row"><b>${S.floor}階　あなた</b><span>${fmt(S.hp)} / ${fmt(t.hp)}</span></div><div class="bar"><i style="width:${S.hp/t.hp*100}%"></i></div><div class="sub">攻撃 ${fmt(t.atk)}　防御 ${fmt(t.def)}　会心 ${fmt(t.crit)}%　吸収 ${fmt(t.drain)}%<br>自動回復 ${fmt(t.regen)}　回復上限 残り${fmt(Math.max(0,t.cap-(S.healed||0)))} / ${fmt(t.cap)}<br>レアリティアップ +${fmt(t.rare)}%　エンチャント率アップ +${fmt(t.ench)}%</div>`;
+  if(foe)last=foe;const f=last,hp=f?Math.max(0,f.hp):0,c=S.chain;
+  $("foe").innerHTML=c&&c.war&&c.n?`<div class="bless hot max">⚔️ 戦神の祝福！！！</div><div class="one">${c.name} を取り込んだ</div>`:c&&c.n?`<div class="bless${c.n>=3?" hot":""}${c.n>=5?" max":""}">${c.smith?"⚒️ 鍛冶神":(c.n>=5?"🌈":"✨")+" 女神"}の祝福 ${c.n}連${"！".repeat(Math.min(3,c.n))}${c.end?"（終了）":""}</div><div class="one">${name(S.gear[c.i])}</div>`
+    :`<div class="row" style="flex-wrap:nowrap"><b class="one">${f?f.name+(f.hp<=0?"（撃破）":""):"探索中…"}</b><span style="flex:none">${f?fmt(hp)+" / "+fmt(f.max):""}</span></div><div class="bar"><i style="width:${f?hp/f.max*100:0}%"></i></div>`;
+  $("auto").checked=!!S.auto;$("fast").checked=!!S.fast;$("stock").textContent=`${bonus()}（+${bonus()+1}まで${(bonus()+1)*10-(S.stock||0)}pt）`;$("noEnh").checked=!!S.noEnh;$("skip").checked=!!S.skip;$("dropAll").checked=!!S.dropAll;
+  $("pause").textContent=paused?"再開する":"一時停止";if(speed>maxSpeed())speed=1;$("new").textContent=S.best>1000&&!S.seen16?"NEW!":"";
+  $("speed").textContent=`速度 ×${speed}`;
+  // 選択ボタンは内容が変わった時だけ作り直す
+  const key=JSON.stringify([pending,S.dead,S.gear]);if(key==shown)return;shown=key;
+  const ev=$("ev");ev.hidden=!(pending||S.dead);
+  if(pending){const cur=S.gear[pending.slot],a=vals(pending),b=cur?vals(cur):{};
+    ev.innerHTML=`<b>${SLOTS[pending.slot]}を拾った</b><div class="row" style="justify-content:flex-start;margin-top:6px"><button onclick="choose(true)">付け替える</button><button onclick="choose(false)">捨てる</button></div><div class="cmp">${card("装備中",cur)}${card("拾った装備",pending)}</div><div>${Object.keys({...a,...b}).map(k=>{const d=(a[k]||0)-(b[k]||0);return`<span class="${d<0?"d":"r1"}">${NAMES[k]} ${d<0?"−":"+"}${fmt(Math.abs(d))}</span>`}).join("　")}</div>${cur&&cur.plus?`<div class="d">付け替えると強化 +${cur.plus} は失われます</div>`:""}`}
+  else if(S.dead)ev.innerHTML=`<b>力尽きた</b><div>装備欄から一つ選ぶと、強化ストック +${bonus()} をすべて付与して${checkpoint()}階から再出発します。装備は持ったままです。</div>`;
+  $("gear").innerHTML=ORDER.map(i=>{const it=S.gear[i];return`<li><div><span class="sub">${SLOTS[i]}</span>　${it?name(it)+`<div class="sub">${desc(it)}</div>`:'<span class="sub">なし</span>'}</div>${S.dead&&it?`<button onclick="enhance(${i})">強化する</button>`:""}</li>`}).join("")+(S.souls?`<li><div><span class="g">⚔️ 取り込んだ力（${S.souls}個）</span><div class="sub">${Object.entries(S.soul).map(([k,v])=>`${NAMES[k]} ${v<100?+v.toFixed(1):fmt(v)}`).join("　")}</div></div></li>`:"")
+}
+function tick(){const f=foe,k=f?Math.min(64,2**Math.floor((f.n||0)/6)):1;
+  if(k>1&&f.k!==k&&!paused){f.k=k;log(`<b class="g">⏩ ${k==2?"長期戦！ 倍速！":"更に倍速！"}（戦闘×${k}）</b>`)}
+  for(let i=0;i<k;i++){turn();if(!f||foe!==f||paused)break}}
+function maxSpeed(){return S.best>1000?16:8}
+function run(){clearTimeout(timer);timer=setTimeout(()=>{tick();run()},S.chain?(S.fast?150:1500):700/speed)}
+$("fast").onchange=e=>{S.fast=e.target.checked;save();run()};
+$("auto").onchange=e=>{S.auto=e.target.checked;if(S.auto&&pending&&inferior(pending))choose(false);save();draw()};
+$("noEnh").onchange=e=>{S.noEnh=e.target.checked;if(S.noEnh&&S.dead)restart();save();draw()};
+$("dropAll").onchange=e=>{S.dropAll=e.target.checked;if(S.dropAll&&pending)choose(false);save();draw()};
+$("skip").onchange=e=>{S.skip=e.target.checked;save()};
+$("exp").onclick=()=>{const t=$("code");let bin="";for(const c of new TextEncoder().encode(JSON.stringify({S,pending})))bin+=String.fromCharCode(c);
+  t.value="MG1:"+btoa(bin);t.select();let ok=false;try{ok=document.execCommand("copy")}catch(e){}
+  $("msg").textContent=ok?"コピーしました。メモ帳などに保存してください":"選択したコードをコピーして保存してください"};
+$("imp").onclick=()=>{try{const v=$("code").value.replace(/\s/g,"");if(!v.startsWith("MG1:"))throw 0;
+    const bin=atob(v.slice(4)),d=JSON.parse(new TextDecoder().decode(Uint8Array.from(bin,c=>c.charCodeAt(0))).replace(/\\u003c|[<>]/gi,""));
+    if(!d.S||!(d.S.floor>0)||!Array.isArray(d.S.gear))throw 0;
+    S=d.S;S.chain=null;pending=d.pending||null;foe=last=null;shown="";$("log").innerHTML="";save();draw();run();$("msg").textContent=`${S.floor}階のデータを読み込みました`}
+  catch(e){$("msg").textContent="コードが正しくありません。全文を貼り付けてください"}};
+$("pause").onclick=()=>{paused=!paused;draw()};
+$("speed").onclick=()=>{speed=speed>=maxSpeed()?1:speed*2;if(speed==16)S.seen16=true;save();run();draw()};
+let armed;
+$("reset").onclick=e=>{const b=e.target;
+  if(!armed){b.textContent="もう一度押すと全て消えます";armed=setTimeout(()=>{armed=0;b.textContent="最初からやり直す"},3000);return}
+  clearTimeout(armed);armed=0;b.textContent="最初からやり直す";S=fresh();foe=last=pending=null;$("log").innerHTML="";save();draw()};
+load();draw();run();
+</script>
+</body>
+</html>
