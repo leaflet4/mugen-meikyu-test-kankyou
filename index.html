@@ -54,13 +54,15 @@ li>div{min-width:0;overflow-wrap:anywhere}li button{flex:none}
 <label class="box" style="display:block"><input type="checkbox" id="noEnh"> 死亡時に強化しない（すぐ再出発）　<b class="g">強化ストック +<span id="stock">0</span></b></label>
 <label class="box" style="display:block"><input type="checkbox" id="dropAll"> 拾ったアイテムを全部捨てる</label>
 <label class="box" style="display:block"><input type="checkbox" id="skip"> 3ターンを超えたら戦闘を省略する</label>
+<label class="box" style="display:block"><input type="checkbox" id="short"> 装備のエンチャントを省略表示する</label>
 <div class="box"><b>セーブコード</b> <span class="sub" id="msg" aria-live="polite"></span>
 <textarea id="code" rows="3" style="width:100%;font:12px monospace;color:var(--ink);background:var(--bg);border:1px solid var(--line)" placeholder="続きから遊ぶには、ここにコードを貼り付けて「読み込む」"></textarea>
-<button id="exp">書き出してコピー</button> <button id="imp">読み込む</button></div>
+<button id="exp">書き出してコピー</button> <button id="imp">読み込む</button><br><button id="bak">更新前のセーブに戻す</button> <button id="undo">読み込み・リセット前に戻す</button></div>
 </div>
 <div class="box"><b>装備</b><ul id="gear"></ul></div>
 </div>
 </main>
+<script src="https://cdn.jsdelivr.net/npm/break_infinity.js@2.0.0/dist/break_infinity.min.js"></script>
 <script>
 const SLOTS=["武器","盾","兜","鎧","靴","指輪","服","首輪","腕"];
 const ORDER=[0,1,2,7,6,3,8,4,5];
@@ -77,51 +79,64 @@ let last=null;
 const $=id=>document.getElementById(id);
 const rnd=n=>Math.floor(Math.random()*n);
 const UNITS="万 億 兆 京 垓 秭 穣 溝 澗 正 載 極 恒河沙 阿僧祇 那由他 不可思議 無量大数".split(" ");
-const fmt=n=>{if(n<10000)return String(Math.round(n));const e=Math.floor(Math.log10(n)/4);
-  if(!(e<=UNITS.length))return isFinite(n)?n.toExponential(2):"∞";const v=n/10**(e*4);return +v.toFixed(v<10?2:v<100?1:0)+UNITS[e-1]};
+// 大きくなる値(FLAT)はDecimalで扱う
+const D=x=>new Decimal(x??0),FLAT=["atk","def","hp","regen","cap"],max=Decimal.max,min=Decimal.min;
+const fmt=x=>{const n=D(x);if(n.lt(10000))return String(Math.round(n.toNumber()));const e=Math.floor(n.log10()/4);
+  if(e>UNITS.length)return n.mantissa.toFixed(2)+"e"+n.exponent;const v=n.div(Decimal.pow(10,e*4)).toNumber();return +v.toFixed(v<10?2:v<100?1:0)+UNITS[e-1]};
+const num=v=>D(v).lt(100)?+D(v).toNumber().toFixed(1):fmt(v);
+const add=(o,k,v)=>{o[k]=FLAT.includes(k)?D(o[k]).add(v):(o[k]||0)+v};
+const VER="2";let locked=false;
 let S,foe,pending=null,paused=false,speed=1,timer;
 
 function fresh(){return{floor:1,best:1,deaths:0,hp:100,dead:false,gear:[{slot:0,base:"錆びた剣",r:0,lv:1,plus:0},null,null,null,null,null]}}
-function save(){try{localStorage.setItem(KEY,JSON.stringify({S,pending}))}catch(e){}}
-function load(){try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&d.S){S=d.S;pending=d.pending;return}}catch(e){}S=fresh()}
+function save(){if(locked)return;try{localStorage.setItem(KEY,JSON.stringify({S,pending}))}catch(e){}}
+function keep(tag){try{const r=localStorage.getItem(KEY);if(r)localStorage.setItem(KEY+tag,r)}catch(e){}}
+function apply(d){if(!d||!d.S||!(d.S.floor>0)||!Array.isArray(d.S.gear))throw 0;
+  const prev=S;S=d.S;try{total();D(S.hp)}catch(e){S=prev;throw e}
+  S.chain=null;pending=d.pending||null;foe=last=null;shown="";locked=false}
+function load(){let r=null;try{r=localStorage.getItem(KEY)}catch(e){}
+  if(r){try{const old=localStorage.getItem(KEY+"-ver")!==VER;apply(JSON.parse(r));if(old){keep("-bak");localStorage.setItem(KEY+"-ver",VER)}return}
+    catch(e){keep("-bad");locked=true;paused=true}}
+  S=fresh()}
 
-function vals(it){const o={},m=Math.pow(1.08,it.lv-1)*RAR[it.r][1]*Math.pow(1.15,it.plus);
-  for(const[k,v]of Object.entries(STATS[it.slot]))o[k]=["crit","drain","rare","ench"].includes(k)?v+it.r+it.plus*.5:v*m;for(const i of it.pre||[]){const[,k,v]=PRE[i];o[k]=(o[k]||0)+v*(1+it.plus*.05)}
+function vals(it){const o={},m=D(1.08).pow(it.lv-1).mul(RAR[it.r][1]).mul(D(1.15).pow(it.plus));
+  for(const[k,v]of Object.entries(STATS[it.slot]))o[k]=FLAT.includes(k)?m.mul(v):v+it.r+it.plus*.5;
+  for(const i of it.pre||[]){const[,k,v]=PRE[i];o[k]=(o[k]||0)+v*(1+it.plus*.05)}
   return o}
-function total(){const t={atk:10,def:2,hp:100,crit:5,drain:0,rare:0,ench:0,regen:0,cap:0};
-  for(const it of S.gear)if(it)for(const[k,v]of Object.entries(vals(it)))t[k]=(t[k]||0)+v;
-  for(const[k,v]of Object.entries(S.soul||{}))t[k]=(t[k]||0)+v;
-  for(const k of ["atk","def","hp"])t[k]*=1+(t[k+"P"]||0)/100;
-  t.regen=(t.hp*.15+t.regen)*(1+(t.regenP||0)/100);t.cap=(t.hp*10+t.cap)*(1+(t.capP||0)/100);return t}
-const name=it=>`<span class="r${it.r}">${(it.pre||[]).map(i=>PRE[i][0]).join("")}${it.base}${it.plus?" +"+it.plus:""}</span>`;
-const desc=it=>Object.entries(vals(it)).map(([k,v])=>`${NAMES[k]} ${v<100?+v.toFixed(1):fmt(v)}`).join("　");
+function total(){const t={atk:D(10),def:D(2),hp:D(100),regen:D(0),cap:D(0),crit:5,drain:0,rare:0,ench:0};
+  for(const it of S.gear)if(it)for(const[k,v]of Object.entries(vals(it)))add(t,k,v);
+  for(const[k,v]of Object.entries(S.soul||{}))add(t,k,v);
+  for(const k of ["atk","def","hp"])t[k]=t[k].mul(1+(t[k+"P"]||0)/100);
+  t.regen=t.hp.mul(.15).add(t.regen).mul(1+(t.regenP||0)/100);t.cap=t.hp.mul(10).add(t.cap).mul(1+(t.capP||0)/100);return t}
+const name=it=>{const n=(it.pre||[]).length;return`<span class="r${it.r}">${S.short&&n?n+"のエンチャントを纏いし":(it.pre||[]).map(i=>PRE[i][0]).join("")}${it.base}${it.plus?" +"+it.plus:""}</span>`};
+const desc=it=>Object.entries(vals(it)).map(([k,v])=>`${NAMES[k]} ${num(v)}`).join("　");
 
 function log(h){const l=$("log");l.insertAdjacentHTML("beforeend",`<div>${h}</div>`);while(l.children.length>60)l.firstChild.remove();l.scrollTop=l.scrollHeight}
-function spawn(){const f=S.floor,boss=f%10==0,g=Math.pow(1.095,f-1),b=boss?2.5:1;
-  foe={name:(boss?"階層主 ":"")+FOES[boss?9:rnd(Math.min(9,2+Math.floor(f/3)))],boss,max:30*g*b,hp:30*g*b,atk:6*g*(boss?1.4:1),def:1.2*g};
+function spawn(){const f=S.floor,boss=f%10==0,g=D(1.095).pow(f-1),b=boss?2.5:1;
+  foe={name:(boss?"階層主 ":"")+FOES[boss?9:rnd(Math.min(9,2+Math.floor(f/3)))],boss,max:g.mul(30*b),hp:g.mul(30*b),atk:g.mul(6*(boss?1.4:1)),def:g.mul(1.2)};
   log(`<span class="sub">${f}階</span>　${foe.name}が現れた`)}
-const dmg=(a,d)=>Math.max(1,a*a/(a+d)*(.85+Math.random()*.3));
+const dmg=(a,d)=>max(1,a.mul(a.div(a.add(d))).mul(.85+Math.random()*.3));
 
-function heal(t,n){const a=Math.max(0,Math.min(n,t.cap-(S.healed||0),t.hp-S.hp));S.hp+=a;S.healed=(S.healed||0)+a}
-function die(){S.hp=0;S.dead=true;S.deaths++;foe=null;log(`<span class="d">あなたは${S.floor}階で倒れた…</span>`);if(S.noEnh)restart()}
+function heal(t,n){const a=max(0,min(min(n,t.cap.sub(S.healed||0)),t.hp.sub(S.hp)));S.hp=D(S.hp).add(a);S.healed=D(S.healed).add(a)}
+function die(){S.hp=D(0);S.dead=true;S.deaths++;foe=null;log(`<span class="d">あなたは${S.floor}階で倒れた…</span>`);if(S.noEnh)restart()}
 // ここまでの平均値で、先にHPが尽きる側を決める
-function resolve(t){const n=foe.n,D=(foe.dealt||1)/n,E=Math.max(1e-9,(foe.taken||0)/n),h=Math.min((foe.drained||0)/n,E),
-  room=Math.max(0,t.cap-(S.healed||0)),need=Math.ceil(foe.hp/D),
-  live=h>0&&E>h&&S.hp/(E-h)<=room/h?S.hp/(E-h):(S.hp+room)/E;
-  if(need<=Math.ceil(live)){const used=Math.min(room,need*h);S.hp=Math.max(1,Math.min(t.hp,S.hp-(need-1)*E+used));S.healed=(S.healed||0)+used;
-    foe.hp=0;log(`<b class="g">⏭ 戦闘を省略：勝利</b>`);win(t)}
+function resolve(t){const n=foe.n,A=D(foe.dealt).div(n),E=max(1e-9,D(foe.taken).div(n)),h=min(D(foe.drained).div(n),E),
+  room=max(0,t.cap.sub(S.healed||0)),need=foe.hp.div(A).ceil(),hp=D(S.hp);
+  const live=h.gt(0)&&E.gt(h)&&hp.div(E.sub(h)).lte(room.div(h))?hp.div(E.sub(h)):hp.add(room).div(E);
+  if(need.lte(live.ceil())){const used=min(room,need.mul(h));S.hp=max(1,min(t.hp,hp.sub(need.sub(1).mul(E)).add(used)));S.healed=D(S.healed).add(used);
+    foe.hp=D(0);log(`<b class="g">⏭ 戦闘を省略：勝利</b>`);win(t)}
   else{log(`<b class="d">⏭ 戦闘を省略：敗北</b>`);die()}}
 function turn(){
   if(paused||pending)return;
   if(S.dead){if(!bonus()){restart();save();draw()}return}
   if(S.chain){if(S.chain.end)S.chain=null;else chainStep();save();return draw()}
   if(!foe){spawn();return draw()}
-  foe.n=(foe.n||0)+1;const t=total(),crit=Math.floor(t.crit/100)+(Math.random()*100<t.crit%100?1:0),d=dmg(t.atk,foe.def)*(1+crit);
-  foe.hp-=d;foe.dealt=(foe.dealt||0)+d;foe.drained=(foe.drained||0)+d*t.drain/100;heal(t,d*t.drain/100);
+  foe.n=(foe.n||0)+1;const t=total(),crit=Math.floor(t.crit/100)+(Math.random()*100<t.crit%100?1:0),d=dmg(t.atk,foe.def).mul(1+crit);
+  foe.hp=foe.hp.sub(d);foe.dealt=D(foe.dealt).add(d);const dr=d.mul(t.drain/100);foe.drained=D(foe.drained).add(dr);heal(t,dr);
   log(`${crit?'<span class="g">会心の一撃！（×'+(1+crit)+'）</span> ':""}あなたの攻撃。${fmt(d)}のダメージ`);
-  if(foe.hp<=0)win(t);else{
-    const e=dmg(foe.atk,t.def);foe.taken=(foe.taken||0)+e;S.hp-=e;log(`<span class="d">${foe.name}の反撃。${fmt(e)}を受けた</span>`);
-    if(S.hp<=0)die();else if(S.skip&&foe.n>=3)resolve(t)
+  if(foe.hp.lte(0))win(t);else{
+    const e=dmg(foe.atk,t.def);foe.taken=D(foe.taken).add(e);S.hp=D(S.hp).sub(e);log(`<span class="d">${foe.name}の反撃。${fmt(e)}を受けた</span>`);
+    if(S.hp.lte(0))die();else if(S.skip&&foe.n>=3)resolve(t)
   }
   save();draw()
 }
@@ -137,22 +152,22 @@ function win(t){
   S.floor++;S.best=Math.max(S.best,S.floor);heal(t,t.regen);foe=null
 }
 function inferior(it){const cur=S.gear[it.slot];if(!cur)return false;
-  const a=vals(it),b=vals(cur);return Object.keys(a).every(k=>a[k]<=(b[k]||0))}
+  const a=vals(it),b=vals(cur);return Object.keys(a).every(k=>D(a[k]).lte(b[k]||0))}
 function absorb(c){const own=S.gear.map((it,i)=>it?i:-1).filter(i=>i>=0);
   if(c.n||own.length<2){S.chain=null;return}
   const i=own[rnd(own.length)],it=S.gear[i];S.soul=S.soul||{};
-  for(const[k,v]of Object.entries(vals(it)))S.soul[k]=(S.soul[k]||0)+v;
+  for(const[k,v]of Object.entries(vals(it)))add(S.soul,k,v);
   S.gear[i]=null;S.souls=(S.souls||0)+1;c.n=1;c.end=true;c.name=name(it);
   log(`<span class="g">⚔️ 戦神の祝福！ ${c.name} を身体に取り込んだ（${desc(it)}）</span>`)}
 function chainStep(){const c=S.chain;if(c.war)return absorb(c);
   if(!c.n){const own=S.gear.map((it,i)=>it?i:-1).filter(i=>i>=0);c.i=own[rnd(own.length)];log(`<span class="g">${c.smith?"⚒️ 鍛冶神":"✨ 女神"}の祝福が降りそそぐ！</span>`)}
   const it=S.gear[c.i],p=rnd(PRE.length),before=total().hp;
-  if(c.smith)it.plus++;else(it.pre=it.pre||[]).unshift(p);c.n++;S.hp+=Math.max(0,total().hp-before);
+  if(c.smith)it.plus++;else(it.pre=it.pre||[]).unshift(p);c.n++;S.hp=D(S.hp).add(max(0,total().hp.sub(before)));
   log(`<span class="g">${c.n}連！${c.smith?`強化値が +${it.plus} になった`:`「${PRE[p][0]}」が付いた`}</span>　${name(it)}`);
   c.end=Math.random()>=.6;if(c.end)log(`<span class="g">${c.smith?"鍛冶神":"女神"}の祝福が終わった（${c.n}連）</span>`)}
 function choose(take){
   if(!pending)return;
-  if(take){const before=total().hp;S.gear[pending.slot]=pending;const after=total().hp;S.hp=Math.max(1,Math.min(after,S.hp+Math.max(0,after-before)));log(`${name(pending)}を装備した`)}
+  if(take){const before=total().hp;S.gear[pending.slot]=pending;const after=total().hp;S.hp=max(1,min(after,D(S.hp).add(max(0,after.sub(before)))));log(`${name(pending)}を装備した`)}
   else{const n=pending.r+1;S.stock=(S.stock||0)+n;log(`${name(pending)}を捨てた（強化ポイント+${n}）`)}
   pending=null;save();draw()
 }
@@ -167,22 +182,22 @@ function enhance(i){
 function card(label,it){return`<div><div class="sub">${label}</div>${it?name(it)+`<div class="sub">${RAR[it.r][0]}品質・${it.lv}階産<br>${desc(it)}</div>`:"なし"}</div>`}
 let shown="";
 function draw(){
-  const t=total();S.hp=Math.min(S.hp,t.hp);
+  const t=total();S.hp=min(S.hp,t.hp);
   $("rec").textContent=`最高 ${S.best}階 / 死亡 ${S.deaths}回 / 再開 ${checkpoint()}階`;
-  $("stat").innerHTML=`<div class="row"><b>${S.floor}階　あなた</b><span>${fmt(S.hp)} / ${fmt(t.hp)}</span></div><div class="bar"><i style="width:${S.hp/t.hp*100}%"></i></div><div class="sub">攻撃 ${fmt(t.atk)}　防御 ${fmt(t.def)}　会心 ${fmt(t.crit)}%　吸収 ${fmt(t.drain)}%<br>自動回復 ${fmt(t.regen)}　回復上限 残り${fmt(Math.max(0,t.cap-(S.healed||0)))} / ${fmt(t.cap)}<br>レアリティアップ +${fmt(t.rare)}%　エンチャント率アップ +${fmt(t.ench)}%</div>`;
-  if(foe)last=foe;const f=last,hp=f?Math.max(0,f.hp):0,c=S.chain;
+  $("stat").innerHTML=`<div class="row"><b>${S.floor}階　あなた</b><span>${fmt(S.hp)} / ${fmt(t.hp)}</span></div><div class="bar"><i style="width:${S.hp.div(t.hp).toNumber()*100}%"></i></div><div class="sub">攻撃 ${fmt(t.atk)}　防御 ${fmt(t.def)}　会心 ${fmt(t.crit)}%　吸収 ${fmt(t.drain)}%<br>自動回復 ${fmt(t.regen)}　回復上限 残り${fmt(max(0,t.cap.sub(S.healed||0)))} / ${fmt(t.cap)}<br>レアリティアップ +${fmt(t.rare)}%　エンチャント率アップ +${fmt(t.ench)}%</div>`;
+  if(foe)last=foe;const f=last,hp=f?max(0,f.hp):D(0),c=S.chain;
   $("foe").innerHTML=c&&c.war&&c.n?`<div class="bless hot max">⚔️ 戦神の祝福！！！</div><div class="one">${c.name} を取り込んだ</div>`:c&&c.n?`<div class="bless${c.n>=3?" hot":""}${c.n>=5?" max":""}">${c.smith?"⚒️ 鍛冶神":(c.n>=5?"🌈":"✨")+" 女神"}の祝福 ${c.n}連${"！".repeat(Math.min(3,c.n))}${c.end?"（終了）":""}</div><div class="one">${name(S.gear[c.i])}</div>`
-    :`<div class="row" style="flex-wrap:nowrap"><b class="one">${f?f.name+(f.hp<=0?"（撃破）":""):"探索中…"}</b><span style="flex:none">${f?fmt(hp)+" / "+fmt(f.max):""}</span></div><div class="bar"><i style="width:${f?hp/f.max*100:0}%"></i></div>`;
-  $("auto").checked=!!S.auto;$("fast").checked=!!S.fast;$("stock").textContent=`${bonus()}（+${bonus()+1}まで${(bonus()+1)*10-(S.stock||0)}pt）`;$("noEnh").checked=!!S.noEnh;$("skip").checked=!!S.skip;$("dropAll").checked=!!S.dropAll;
+    :`<div class="row" style="flex-wrap:nowrap"><b class="one">${f?f.name+(f.hp.lte(0)?"（撃破）":""):"探索中…"}</b><span style="flex:none">${f?fmt(hp)+" / "+fmt(f.max):""}</span></div><div class="bar"><i style="width:${f?hp.div(f.max).toNumber()*100:0}%"></i></div>`;
+  $("auto").checked=!!S.auto;$("fast").checked=!!S.fast;$("stock").textContent=`${bonus()}（+${bonus()+1}まで${(bonus()+1)*10-(S.stock||0)}pt）`;$("noEnh").checked=!!S.noEnh;$("skip").checked=!!S.skip;$("short").checked=!!S.short;$("dropAll").checked=!!S.dropAll;
   $("pause").textContent=paused?"再開する":"一時停止";if(speed>maxSpeed())speed=1;$("new").textContent=S.best>1000&&!S.seen16?"NEW!":"";
   $("speed").textContent=`速度 ×${speed}`;
   // 選択ボタンは内容が変わった時だけ作り直す
-  const key=JSON.stringify([pending,S.dead,S.gear]);if(key==shown)return;shown=key;
+  const key=JSON.stringify([pending,S.dead,S.gear,S.short]);if(key==shown)return;shown=key;
   const ev=$("ev");ev.hidden=!(pending||S.dead);
   if(pending){const cur=S.gear[pending.slot],a=vals(pending),b=cur?vals(cur):{};
-    ev.innerHTML=`<b>${SLOTS[pending.slot]}を拾った</b><div class="row" style="justify-content:flex-start;margin-top:6px"><button onclick="choose(true)">付け替える</button><button onclick="choose(false)">捨てる</button></div><div class="cmp">${card("装備中",cur)}${card("拾った装備",pending)}</div><div>${Object.keys({...a,...b}).map(k=>{const d=(a[k]||0)-(b[k]||0);return`<span class="${d<0?"d":"r1"}">${NAMES[k]} ${d<0?"−":"+"}${fmt(Math.abs(d))}</span>`}).join("　")}</div>${cur&&cur.plus?`<div class="d">付け替えると強化 +${cur.plus} は失われます</div>`:""}`}
+    ev.innerHTML=`<b>${SLOTS[pending.slot]}を拾った</b><div class="row" style="justify-content:flex-start;margin-top:6px"><button onclick="choose(true)">付け替える</button><button onclick="choose(false)">捨てる</button></div><div class="cmp">${card("装備中",cur)}${card("拾った装備",pending)}</div><div>${Object.keys({...a,...b}).map(k=>{const d=D(a[k]).sub(b[k]||0);return`<span class="${d.lt(0)?"d":"r1"}">${NAMES[k]} ${d.lt(0)?"−":"+"}${fmt(d.abs())}</span>`}).join("　")}</div>${cur&&cur.plus?`<div class="d">付け替えると強化 +${cur.plus} は失われます</div>`:""}`}
   else if(S.dead)ev.innerHTML=`<b>力尽きた</b><div>装備欄から一つ選ぶと、強化ストック +${bonus()} をすべて付与して${checkpoint()}階から再出発します。装備は持ったままです。</div>`;
-  $("gear").innerHTML=ORDER.map(i=>{const it=S.gear[i];return`<li><div><span class="sub">${SLOTS[i]}</span>　${it?name(it)+`<div class="sub">${desc(it)}</div>`:'<span class="sub">なし</span>'}</div>${S.dead&&it?`<button onclick="enhance(${i})">強化する</button>`:""}</li>`}).join("")+(S.souls?`<li><div><span class="g">⚔️ 取り込んだ力（${S.souls}個）</span><div class="sub">${Object.entries(S.soul).map(([k,v])=>`${NAMES[k]} ${v<100?+v.toFixed(1):fmt(v)}`).join("　")}</div></div></li>`:"")
+  $("gear").innerHTML=ORDER.map(i=>{const it=S.gear[i];return`<li><div><span class="sub">${SLOTS[i]}</span>　${it?name(it)+`<div class="sub">${desc(it)}</div>`:'<span class="sub">なし</span>'}</div>${S.dead&&it?`<button onclick="enhance(${i})">強化する</button>`:""}</li>`}).join("")+(S.souls?`<li><div><span class="g">⚔️ 取り込んだ力（${S.souls}個）</span><div class="sub">${Object.entries(S.soul).map(([k,v])=>`${NAMES[k]} ${num(v)}`).join("　")}</div></div></li>`:"")
 }
 function tick(){const f=foe,k=f?Math.min(64,2**Math.floor((f.n||0)/6)):1;
   if(k>1&&f.k!==k&&!paused){f.k=k;log(`<b class="g">⏩ ${k==2?"長期戦！ 倍速！":"更に倍速！"}（戦闘×${k}）</b>`)}
@@ -199,16 +214,24 @@ $("exp").onclick=()=>{const t=$("code");let bin="";for(const c of new TextEncode
   $("msg").textContent=ok?"コピーしました。メモ帳などに保存してください":"選択したコードをコピーして保存してください"};
 $("imp").onclick=()=>{try{const v=$("code").value.replace(/\s/g,"");if(!v.startsWith("MG1:"))throw 0;
     const bin=atob(v.slice(4)),d=JSON.parse(new TextDecoder().decode(Uint8Array.from(bin,c=>c.charCodeAt(0))).replace(/\\u003c|[<>]/gi,""));
-    if(!d.S||!(d.S.floor>0)||!Array.isArray(d.S.gear))throw 0;
-    S=d.S;S.chain=null;pending=d.pending||null;foe=last=null;shown="";$("log").innerHTML="";save();draw();run();$("msg").textContent=`${S.floor}階のデータを読み込みました`}
+    
+    keep("-undo");apply(d);$("log").innerHTML="";save();draw();run();$("msg").textContent=`${S.floor}階のデータを読み込みました`}
   catch(e){$("msg").textContent="コードが正しくありません。全文を貼り付けてください"}};
 $("pause").onclick=()=>{paused=!paused;draw()};
 $("speed").onclick=()=>{speed=speed>=maxSpeed()?1:speed*2;if(speed==16)S.seen16=true;save();run();draw()};
 let armed;
 $("reset").onclick=e=>{const b=e.target;
   if(!armed){b.textContent="もう一度押すと全て消えます";armed=setTimeout(()=>{armed=0;b.textContent="最初からやり直す"},3000);return}
-  clearTimeout(armed);armed=0;b.textContent="最初からやり直す";S=fresh();foe=last=pending=null;$("log").innerHTML="";save();draw()};
+  clearTimeout(armed);armed=0;b.textContent="最初からやり直す";keep("-undo");locked=false;S=fresh();foe=last=pending=null;$("log").innerHTML="";save();draw()};
+function back(tag){let armed=0;return e=>{const b=e.target,label=b.textContent;
+  if(!armed){armed=1;b.textContent="もう一度押すと戻します";setTimeout(()=>{armed=0;b.textContent=label==="もう一度押すと戻します"?b.dataset.l:label},3000);b.dataset.l=label;return}
+  armed=0;b.textContent=b.dataset.l;
+  try{const r=localStorage.getItem(KEY+tag);if(!r){$("msg").textContent="控えがありません";return}
+    apply(JSON.parse(r));$("log").innerHTML="";save();draw();$("msg").textContent=`${S.floor}階の控えに戻しました`}catch(x){$("msg").textContent="控えを読み込めませんでした"}}}
+$("bak").onclick=back("-bak");$("undo").onclick=back("-undo");
+$("short").onchange=e=>{S.short=e.target.checked;save();draw()};
 load();draw();run();
+if(locked)$("msg").textContent="セーブを読み込めませんでした。元のデータは上書きせず残しています。コードの読み込みか「最初からやり直す」で再開できます";
 </script>
 </body>
 </html>
