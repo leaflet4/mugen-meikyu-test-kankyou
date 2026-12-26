@@ -28,6 +28,8 @@ h1{font-size:20px;margin:0}
 @keyframes flow{to{background-position:200% 0}}
 @media(prefers-reduced-motion:reduce){.bless{animation:none}}.g{color:var(--gold)}.d{color:var(--hp)}
 button{font:inherit;color:var(--ink);background:var(--panel);border:2px solid var(--line);padding:6px 12px;cursor:pointer}
+button:disabled{opacity:.4;cursor:default}
+#langs [aria-pressed=true]{border-color:var(--gold);color:var(--gold)}
 button:hover,button:focus-visible{border-color:var(--gold);outline:none}
 ul{list-style:none;margin:0;padding:0}
 li{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:5px 0;border-bottom:1px dashed var(--line)}
@@ -48,7 +50,7 @@ li>div{min-width:0;overflow-wrap:anywhere}li button{flex:none}
 <div class="box"><div id="stat"></div><div id="foe"></div></div>
 <div class="box" id="ev" hidden aria-live="polite"></div>
 <div class="box" id="log"></div>
-<div class="row" style="margin-top:12px"><span><button id="pause"></button> <button id="speed"></button> <b class="d" id="new"></b></span><button id="reset">最初からやり直す</button></div>
+<div class="row" style="margin-top:12px"><span><button id="pause"></button> <button id="speed"></button> <b class="d" id="new"></b></span><span><button id="down">再開位置を100階戻す</button> <button id="up">100階進める</button></span></div>
 <label class="box" style="display:block"><input type="checkbox" id="auto"> 完全下位互換のアイテムを自動で捨てる</label>
 <label class="box" style="display:block"><input type="checkbox" id="fast"> 祝福イベントを倍速する（オフでゆっくり）</label>
 <label class="box" style="display:block"><input type="checkbox" id="noEnh"> 死亡時に強化しない（すぐ再出発）　<b class="g">強化ストック +<span id="stock">0</span></b></label>
@@ -57,10 +59,13 @@ li>div{min-width:0;overflow-wrap:anywhere}li button{flex:none}
 <label class="box" style="display:block"><input type="checkbox" id="short"> 装備のエンチャントを省略表示する</label>
 <div class="box"><b>セーブコード</b> <span class="sub" id="msg" aria-live="polite"></span>
 <textarea id="code" rows="3" style="width:100%;font:12px monospace;color:var(--ink);background:var(--bg);border:1px solid var(--line)" placeholder="続きから遊ぶには、ここにコードを貼り付けて「読み込む」"></textarea>
-<button id="exp">書き出してコピー</button> <button id="imp">読み込む</button><br><button id="bak">更新前のセーブに戻す</button> <button id="undo">読み込み・リセット前に戻す</button></div>
+<button id="exp">書き出してコピー</button> <button id="imp">読み込む</button><br><button id="fsave">ファイルに保存</button> <button id="fload">ファイルから読み込む</button><input type="file" id="file" accept=".txt,text/plain" hidden>
+<div class="sub">エンチャント数が膨大になった際、文字でのデータ出力に限界が来てしまうようです。コピーがうまくいかない場合は、ファイルでの保存・読み込みをお使いください。（Xのアプリ内ブラウザではファイルに保存が上手く機能しないかも……）</div><br><button id="bak">更新前のセーブに戻す</button> <button id="undo">読み込み・リセット前に戻す</button></div>
 </div>
 <div class="box"><b>装備</b><ul id="gear"></ul></div>
 </div>
+<div id="langs" data-raw style="text-align:center;margin-top:24px"><button data-l="ja">日本語</button> <button data-l="zh">中文</button> <button data-l="en">English</button> <button data-l="ko">한국어</button></div>
+<div style="text-align:center;margin:16px 0 12px"><button id="reset">データをリセットする</button></div>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/break_infinity.js@2.0.0/dist/break_infinity.min.js"></script>
 <script>
@@ -78,11 +83,13 @@ Object.assign(NAMES,{regen:"自動回復",cap:"回復上限",regenP:"自動回�
 let last=null;
 const $=id=>document.getElementById(id);
 const rnd=n=>Math.floor(Math.random()*n);
+let LANG="ja";try{LANG=localStorage.getItem("mugen-lang")||"ja"}catch(e){}
+const UNIT={zh:"万 亿 兆 京 垓 秭 穰 沟 涧 正 载 极 恒河沙 阿僧祇 那由他 不可思议 无量大数",ko:"만 억 조 경 해 자 양 구 간 정 재 극 항하사 아승기 나유타 불가사의 무량대수",en:"K M B T Qa Qi Sx Sp Oc No Dc"};
 const UNITS="万 億 兆 京 垓 秭 穣 溝 澗 正 載 極 恒河沙 阿僧祇 那由他 不可思議 無量大数".split(" ");
 // 大きくなる値(FLAT)はDecimalで扱う
 const D=x=>new Decimal(x??0),FLAT=["atk","def","hp","regen","cap"],max=Decimal.max,min=Decimal.min;
-const fmt=x=>{const n=D(x);if(n.lt(10000))return String(Math.round(n.toNumber()));const e=Math.floor(n.log10()/4);
-  if(e>UNITS.length)return n.mantissa.toFixed(2)+"e"+n.exponent;const v=n.div(Decimal.pow(10,e*4)).toNumber();return +v.toFixed(v<10?2:v<100?1:0)+UNITS[e-1]};
+const fmt=x=>{const n=D(x);if(n.lt(10000))return String(Math.round(n.toNumber()));const u=UNIT[LANG]?UNIT[LANG].split(" "):UNITS,st=LANG=="en"?3:4,e=Math.floor(n.log10()/st);
+  if(e>u.length)return n.mantissa.toFixed(2)+"e"+n.exponent;const v=n.div(Decimal.pow(10,e*st)).toNumber();return +v.toFixed(v<10?2:v<100?1:0)+u[e-1]};
 const num=v=>D(v).lt(100)?+D(v).toNumber().toFixed(1):fmt(v);
 const add=(o,k,v)=>{o[k]=FLAT.includes(k)?D(o[k]).add(v):(o[k]||0)+v};
 const VER="2";let locked=false;
@@ -171,7 +178,7 @@ function choose(take){
   else{const n=pending.r+1;S.stock=(S.stock||0)+n;log(`${name(pending)}を捨てた（強化ポイント+${n}）`)}
   pending=null;save();draw()
 }
-function checkpoint(){return Math.floor(S.best/100)*100||1}
+function checkpoint(){return Math.max(0,Math.floor(S.best/100)-(S.back||0))*100||1}
 function bonus(){return Math.max(1,Math.floor((S.stock||0)/10))}
 function restart(){S.healed=0;S.dead=false;S.floor=checkpoint();S.hp=total().hp;log(`${S.floor}階から再出発`)}
 function enhance(i){
@@ -188,7 +195,7 @@ function draw(){
   if(foe)last=foe;const f=last,hp=f?max(0,f.hp):D(0),c=S.chain;
   $("foe").innerHTML=c&&c.war&&c.n?`<div class="bless hot max">⚔️ 戦神の祝福！！！</div><div class="one">${c.name} を取り込んだ</div>`:c&&c.n?`<div class="bless${c.n>=3?" hot":""}${c.n>=5?" max":""}">${c.smith?"⚒️ 鍛冶神":(c.n>=5?"🌈":"✨")+" 女神"}の祝福 ${c.n}連${"！".repeat(Math.min(3,c.n))}${c.end?"（終了）":""}</div><div class="one">${name(S.gear[c.i])}</div>`
     :`<div class="row" style="flex-wrap:nowrap"><b class="one">${f?f.name+(f.hp.lte(0)?"（撃破）":""):"探索中…"}</b><span style="flex:none">${f?fmt(hp)+" / "+fmt(f.max):""}</span></div><div class="bar"><i style="width:${f?hp.div(f.max).toNumber()*100:0}%"></i></div>`;
-  $("auto").checked=!!S.auto;$("fast").checked=!!S.fast;$("stock").textContent=`${bonus()}（+${bonus()+1}まで${(bonus()+1)*10-(S.stock||0)}pt）`;$("noEnh").checked=!!S.noEnh;$("skip").checked=!!S.skip;$("short").checked=!!S.short;$("dropAll").checked=!!S.dropAll;
+  $("auto").checked=!!S.auto;$("fast").checked=!!S.fast;$("stock").textContent=`${bonus()}（+${bonus()+1}まで${(bonus()+1)*10-(S.stock||0)}pt）`;$("noEnh").checked=!!S.noEnh;$("skip").checked=!!S.skip;$("short").checked=!!S.short;$("down").disabled=checkpoint()==1;$("up").disabled=!S.back;$("dropAll").checked=!!S.dropAll;
   $("pause").textContent=paused?"再開する":"一時停止";if(speed>maxSpeed())speed=1;$("new").textContent=S.best>1000&&!S.seen16?"NEW!":"";
   $("speed").textContent=`速度 ×${speed}`;
   // 選択ボタンは内容が変わった時だけ作り直す
@@ -209,29 +216,208 @@ $("auto").onchange=e=>{S.auto=e.target.checked;if(S.auto&&pending&&inferior(pend
 $("noEnh").onchange=e=>{S.noEnh=e.target.checked;if(S.noEnh&&S.dead)restart();save();draw()};
 $("dropAll").onchange=e=>{S.dropAll=e.target.checked;if(S.dropAll&&pending)choose(false);save();draw()};
 $("skip").onchange=e=>{S.skip=e.target.checked;save()};
-$("exp").onclick=()=>{const t=$("code");let bin="";for(const c of new TextEncoder().encode(JSON.stringify({S,pending})))bin+=String.fromCharCode(c);
-  t.value="MG1:"+btoa(bin);t.select();let ok=false;try{ok=document.execCommand("copy")}catch(e){}
+function makeCode(){let bin="";for(const c of new TextEncoder().encode(JSON.stringify({S,pending})))bin+=String.fromCharCode(c);return "MG1:"+btoa(bin)}
+$("exp").onclick=()=>{const t=$("code");t.value=makeCode();t.select();let ok=false;try{ok=document.execCommand("copy")}catch(e){}
   $("msg").textContent=ok?"コピーしました。メモ帳などに保存してください":"選択したコードをコピーして保存してください"};
 $("imp").onclick=()=>{try{const v=$("code").value.replace(/\s/g,"");if(!v.startsWith("MG1:"))throw 0;
     const bin=atob(v.slice(4)),d=JSON.parse(new TextDecoder().decode(Uint8Array.from(bin,c=>c.charCodeAt(0))).replace(/\\u003c|[<>]/gi,""));
     
     keep("-undo");apply(d);$("log").innerHTML="";save();draw();run();$("msg").textContent=`${S.floor}階のデータを読み込みました`}
   catch(e){$("msg").textContent="コードが正しくありません。全文を貼り付けてください"}};
+function shift(n){S.back=Math.max(0,Math.min(Math.floor(S.best/100),(S.back||0)+n));log(`再開位置を${checkpoint()}階にした`);save();draw()}
+$("down").onclick=()=>shift(1);$("up").onclick=()=>shift(-1);
+$("fsave").onclick=async()=>{const data=makeCode(),filename="mugen-save.txt";
+  try{const dl=window.claude&&claude.use?await claude.use("downloads"):null;
+    if(dl)await dl.save({filename,data});
+    else{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([data],{type:"text/plain"}));a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),10000)}
+    $("msg").textContent="mugen-save.txt の保存を開始しました。保存先を確認してください"}
+  catch(e){$("msg").textContent="ファイルを保存できませんでした"}};
+$("fload").onclick=()=>$("file").click();
+$("file").onchange=async e=>{const f=e.target.files[0];if(!f)return;
+  try{$("code").value=await f.text();$("imp").onclick()}catch(x){$("msg").textContent="ファイルを読み込めませんでした"}e.target.value=""};
 $("pause").onclick=()=>{paused=!paused;draw()};
 $("speed").onclick=()=>{speed=speed>=maxSpeed()?1:speed*2;if(speed==16)S.seen16=true;save();run();draw()};
 let armed;
 $("reset").onclick=e=>{const b=e.target;
-  if(!armed){b.textContent="もう一度押すと全て消えます";armed=setTimeout(()=>{armed=0;b.textContent="最初からやり直す"},3000);return}
-  clearTimeout(armed);armed=0;b.textContent="最初からやり直す";keep("-undo");locked=false;S=fresh();foe=last=pending=null;$("log").innerHTML="";save();draw()};
-function back(tag){let armed=0;return e=>{const b=e.target,label=b.textContent;
-  if(!armed){armed=1;b.textContent="もう一度押すと戻します";setTimeout(()=>{armed=0;b.textContent=label==="もう一度押すと戻します"?b.dataset.l:label},3000);b.dataset.l=label;return}
-  armed=0;b.textContent=b.dataset.l;
+  if(!armed){b.textContent="もう一度押すと全て消えます";armed=setTimeout(()=>{armed=0;b.textContent="データをリセットする"},3000);return}
+  clearTimeout(armed);armed=0;b.textContent="データをリセットする";keep("-undo");locked=false;S=fresh();foe=last=pending=null;$("log").innerHTML="";save();draw()};
+function back(tag){let armed=0;return e=>{const b=e.target,label=b.id=="bak"?"更新前のセーブに戻す":"読み込み・リセット前に戻す";
+  if(!armed){armed=1;b.textContent="もう一度押すと戻します";setTimeout(()=>{armed=0;b.textContent=label},3000);return}
+  armed=0;b.textContent=label;
   try{const r=localStorage.getItem(KEY+tag);if(!r){$("msg").textContent="控えがありません";return}
     apply(JSON.parse(r));$("log").innerHTML="";save();draw();$("msg").textContent=`${S.floor}階の控えに戻しました`}catch(x){$("msg").textContent="控えを読み込めませんでした"}}}
 $("bak").onclick=back("-bak");$("undo").onclick=back("-undo");
 $("short").onchange=e=>{S.short=e.target.checked;save();draw()};
 load();draw();run();
-if(locked)$("msg").textContent="セーブを読み込めませんでした。元のデータは上書きせず残しています。コードの読み込みか「最初からやり直す」で再開できます";
+if(locked)$("msg").textContent="セーブを読み込めませんでした。元のデータは上書きせず残しています。コードの読み込みか「データをリセットする」で再開できます";
+</script>
+<script>
+// 表示だけを翻訳する(セーブデータは日本語のまま)。各行は 日本語~中文~English~한국어
+const COL={zh:1,en:2,ko:3};
+const RX=String.raw`あなたは(\d+)階で倒れた…~你在第$1层倒下了……~You fell on floor $1…~당신은 $1층에서 쓰러졌다…
+(\d+)階から再出発！~从第$1层重新出发！~Restarting from floor $1!~$1층부터 다시 출발!
+(\d+)階から再出発(?!し)~从第$1层重新出发~Restarting from floor $1~$1층부터 다시 출발
+(\d+)階のデータを読み込みました~已读取第$1层的存档~Loaded save at floor $1~$1층 데이터를 불러왔습니다
+(\d+)階の控えに戻しました~已恢复第$1层的备份~Restored backup at floor $1~$1층 백업으로 되돌렸습니다
+再開位置を(\d+)階にした~重新出发点设为第$1层~Restart floor set to $1~재시작 위치를 $1층으로 설정했다
+再開位置を100階戻す~出发点后退100层~Restart point -100~재시작 위치 -100층
+100階進める~前进100层~+100 floors~+100층
+装備欄から一つ選ぶと、強化ストック \+(\d+) をすべて付与して(\d+)階から再出発します。装備は持ったままです。~从装备栏选择一件，获得全部强化储备 +$1，然后从第$2层重新出发。装备保留。~Pick one item to receive all stored enhancement (+$1) and restart from floor $2. You keep your gear.~장비를 하나 고르면 강화 저장분 +$1을 모두 부여하고 $2층부터 다시 출발합니다. 장비는 유지됩니다.
+(\d+)（\+(\d+)まで(\d+)pt）~$1（距+$2还差$3点）~$1 ($3pt to +$2)~$1 (+$2까지 $3pt)
+(\d+)のエンチャントを纏いし~附$1重魔咒的~$1-Enchant ~$1개의 인챈트를 두른 
+(\d+)階産~第$1层掉落~from floor $1~$1층 산
+(\d+)階~第$1层~F$1~$1층
+(\d+)回~$1次~$1~$1회
+(\d+)個~$1件~$1~$1개
+(\d+)連~$1连~$1x chain~$1연속
+3ターンを超えたら戦闘を省略する~超过3回合则省略战斗~Skip battles longer than 3 turns~3턴을 넘으면 전투 생략`.split("\n").map(l=>{const a=l.split("~");return[new RegExp(a[0],"g"),a]});
+const DICT=`無限迷宮~无限迷宫~Endless Labyrinth~무한 미궁
+完全下位互換のアイテムを自動で捨てる~自动丢弃完全劣化的物品~Auto-discard strictly worse items~모든 면에서 낮은 아이템 자동 버리기
+祝福イベントを倍速する（オフでゆっくり）~加速祝福事件（关闭则慢放）~Fast blessings (off = slow)~축복 이벤트 빨리 보기 (끄면 천천히)
+死亡時に強化しない（すぐ再出発）~死亡时不强化（立即出发）~No enhance on death (restart at once)~사망 시 강화 안 함 (바로 출발)
+強化ストック +~强化储备 +~Enhancement stock +~강화 저장 +
+拾ったアイテムを全部捨てる~丢弃所有拾取物品~Discard all drops~주운 아이템 모두 버리기
+装備のエンチャントを省略表示する~简略显示装备附魔~Shorten enchant names~인챈트 이름 줄여 보기
+セーブコード~存档代码~Save code~세이브 코드
+続きから遊ぶには、ここにコードを貼り付けて「読み込む」~在此粘贴代码并点“读取”即可继续~Paste your code here and press Load to continue~이어서 하려면 코드를 붙여넣고 '불러오기'
+書き出してコピー~导出并复制~Export & copy~내보내고 복사
+ファイルから読み込む~从文件读取~Load from file~파일에서 불러오기
+ファイルに保存~保存为文件~Save to file~파일로 저장
+読み込む~读取~Load~불러오기
+エンチャント数が膨大になった際、文字でのデータ出力に限界が来てしまうようです。コピーがうまくいかない場合は、ファイルでの保存・読み込みをお使いください。（Xのアプリ内ブラウザではファイルに保存が上手く機能しないかも……）~附魔数量极多时，文字导出似乎会达到极限。如果复制失败，请使用文件保存和读取。（在X应用内置浏览器中，保存文件可能无法正常使用……）~With a huge number of enchants, text export seems to hit a limit. If copying fails, use file save/load. (Saving to file may not work in X's in-app browser…)~인챈트가 매우 많아지면 문자 내보내기에 한계가 있는 것 같습니다. 복사가 안 되면 파일 저장·불러오기를 사용하세요. (X 앱 내 브라우저에서는 파일 저장이 안 될 수도……)
+更新前のセーブに戻す~恢复更新前存档~Restore pre-update save~업데이트 전 세이브 복원
+読み込み・リセット前に戻す~恢复读取/重置前~Undo load/reset~불러오기·초기화 전으로
+データをリセットする~重置数据~Reset data~데이터 초기화
+もう一度押すと全て消えます~再按一次将全部删除~Press again to erase everything~한 번 더 누르면 모두 삭제됩니다
+もう一度押すと戻します~再按一次即恢复~Press again to restore~한 번 더 누르면 복원합니다
+コピーしました。メモ帳などに保存してください~已复制，请保存到备忘录等~Copied. Keep it in a notes app~복사했습니다. 메모장 등에 보관하세요
+選択したコードをコピーして保存してください~请复制并保存选中的代码~Copy and keep the selected code~선택된 코드를 복사해 보관하세요
+コードが正しくありません。全文を貼り付けてください~代码无效，请粘贴完整内容~Invalid code. Paste the whole text~코드가 올바르지 않습니다. 전체를 붙여넣으세요
+mugen-save.txt の保存を開始しました。保存先を確認してください~已开始保存 mugen-save.txt，请确认保存位置~Saving mugen-save.txt. Check your downloads~mugen-save.txt 저장을 시작했습니다. 저장 위치를 확인하세요
+ファイルを保存できませんでした~无法保存文件~Could not save the file~파일을 저장할 수 없습니다
+ファイルを読み込めませんでした~无法读取文件~Could not read the file~파일을 읽을 수 없습니다
+控えがありません~没有备份~No backup~백업이 없습니다
+控えを読み込めませんでした~无法读取备份~Could not read the backup~백업을 읽을 수 없습니다
+セーブを読み込めませんでした。元のデータは上書きせず残しています。コードの読み込みか「データをリセットする」で再開できます~无法读取存档，原数据未被覆盖。可读取代码或重置数据后继续~Could not load your save; it was not overwritten. Load a code or reset data to resume~세이브를 읽지 못했습니다. 원본은 남아 있습니다. 코드 불러오기나 데이터 초기화로 재개하세요
+攻撃+%~攻击+%~ATK+%~공격+%
+防御+%~防御+%~DEF+%~방어+%
+体力+%~生命+%~HP+%~체력+%
+自動回復+%~自动回复+%~Regen+%~자동 회복+%
+回復上限+%~回复上限+%~Heal cap+%~회복 한도+%
+レア率+%~稀有率+%~Rarity+%~희귀율+%
+エンチャ率+%~附魔率+%~Enchant+%~인챈트율+%
+会心%~暴击%~Crit%~치명타%
+吸収%~吸血%~Drain%~흡수%
+レアリティアップ~稀有度提升~Rarity up~희귀도 상승
+エンチャント率アップ~附魔率提升~Enchant rate up~인챈트율 상승
+自動回復~自动回复~Regen~자동 회복
+回復上限 残り~回复上限 剩余~Heal left ~남은 회복량 
+回復上限~回复上限~Heal cap~회복 한도
+攻撃~攻击~ATK~공격
+防御~防御~DEF~방어
+体力~生命~HP~체력
+会心の一撃！~暴击！~Critical hit!~치명타!
+会心~暴击~Crit~치명타
+吸収~吸血~Drain~흡수
+最高~最高~Best~최고
+死亡~死亡~Deaths~사망
+再開する~继续~Resume~계속
+再開~出发点~Restart~재시작
+一時停止~暂停~Pause~일시정지
+速度~速度~Speed~속도
+あなたの攻撃。~你发起攻击。~You attack: ~당신의 공격. 
+のダメージ~点伤害~ damage~의 피해
+の反撃。~反击。~ strikes back: ~의 반격. 
+を受けた~点伤害~ taken~ 피해를 받았다
+あなた~你~You~당신
+が現れた~出现了~ appears~ 등장
+を倒した~被击败~ defeated~ 처치
+が落ちた！~掉落了！~ dropped!~ 획득!
+を装備した~已装备~ equipped~ 장착
+を捨てた（強化ポイント+~已丢弃（强化点+~ discarded (enhance pts +~ 버림 (강화 포인트+
+に強化した。~已强化。~ enhanced. ~ 강화 완료. 
+階層主 ~首领 ~Boss ~보스 
+⏭ 戦闘を省略：勝利~⏭ 省略战斗：胜利~⏭ Battle skipped: victory~⏭ 전투 생략: 승리
+⏭ 戦闘を省略：敗北~⏭ 省略战斗：失败~⏭ Battle skipped: defeat~⏭ 전투 생략: 패배
+長期戦！ 倍速！~持久战！加速！~Long fight! Speeding up!~장기전! 배속!
+更に倍速！~再次加速！~Even faster!~더 빠르게!
+戦闘×~战斗×~battle ×~전투×
+戦神の祝福！！！~战神的祝福！！！~WAR GOD'S BLESSING!!!~전신의 축복!!!
+戦神の祝福！~战神的祝福！~War God's blessing!~전신의 축복!
+を身体に取り込んだ~融入了身体~ absorbed into your body~을(를) 몸에 흡수했다
+を取り込んだ~已融合~ absorbed~ 흡수
+鍛冶神~锻造之神~Smith God~대장장이 신
+女神~女神~Goddess~여신
+の祝福が降りそそぐ！~的祝福降临！~'s blessing descends!~의 축복이 내린다!
+の祝福が終わった~的祝福结束了~'s blessing ends~의 축복이 끝났다
+の祝福 ~的祝福 ~'s blessing ~의 축복 
+強化値が +~强化值升至 +~Enhance is now +~강화 수치 +
+ になった~~~ 달성
+「~“~“~“
+」が付いた~”附加成功~” added~” 부여
+（終了）~（结束）~ (end)~ (종료)
+（撃破）~（击破）~ (slain)~ (처치)
+探索中…~探索中…~Exploring…~탐색 중…
+品質・~品质・~ quality · ~ 등급 · 
+装備中~当前装备~Equipped~장착 중
+拾った装備~拾取装备~Found~주운 장비
+を拾った~：拾取~ found~ 획득
+付け替えると強化 +~更换将失去强化 +~Swapping loses enhancement +~교체하면 강화 +
+ は失われます~~~ 이(가) 사라집니다
+付け替える~更换~Swap~교체
+捨てる~丢弃~Discard~버리기
+力尽きた~力竭倒下~You have fallen~힘이 다했다
+強化する~强化~Enhance~강화
+取り込んだ力~融合之力~Absorbed power~흡수한 힘
+なし~无~None~없음
+装備~装备~Gear~장비
+武器~武器~Weapon~무기
+首輪~项圈~Collar~목걸이
+指輪~戒指~Ring~반지
+盾~盾~Shield~방패
+兜~头盔~Helm~투구
+鎧~铠甲~Armor~갑옷
+靴~鞋~Boots~신발
+服~衣服~Clothes~옷
+腕~护臂~Arms~팔
+並の~普通~Common~일반
+良質な~优良~Fine~고급
+希少な~稀有~Rare~희귀
+英雄の~英雄~Heroic~영웅
+伝説の~传说~Legendary~전설
+神話の~神话~Mythic~신화
+創世の~创世~Genesis~창세`;
+const NM=`猛き 灼熱の 堅牢な 氷結の 巨人の 不屈の 鋭利な 雷鳴の 吸血の 貪欲な 幸運の 黄金の 神秘の 魔導の 勇猛な 竜殺しの 狂戦士の 鉄壁の 聖なる 大地の 不死鳥の 疾風の 死神の 深紅の 月光の 賢者の 必殺の 暴食の 癒しの 再生の 湧泉の 無尽蔵の
+猛烈 灼热 坚固 冰结 巨人 不屈 锐利 雷鸣 吸血 贪婪 幸运 黄金 神秘 魔导 勇猛 屠龙 狂战 铁壁 神圣 大地 不死鸟 疾风 死神 深红 月光 贤者 必杀 暴食 治愈 再生 涌泉 无尽
+Fierce Blazing Sturdy Frozen Giant Unyielding Keen Thunder Vampiric Greedy Lucky Golden Mystic Arcane Valiant Dragonslayer Berserker Ironwall Holy Earthen Phoenix Gale Reaper Crimson Moonlit Sage Deadly Gluttonous Healing Renewing Wellspring Boundless
+맹렬한 작열의 견고한 빙결의 거인의 불굴의 예리한 천둥의 흡혈의 탐욕의 행운의 황금의 신비의 마도의 용맹한 용살자의 광전사의 철벽의 신성한 대지의 불사조의 질풍의 사신의 심홍의 월광의 현자의 필살의 폭식의 치유의 재생의 샘솟는 무진장의`.split("\n").map(l=>l.split(" "));
+const IT=`錆びた剣~锈剑~Rusty Sword~녹슨 검
+剣 斧 槍 刀 大剣 短剣 戦鎚 弓 杖 鎌 円盾 大盾 木盾 凧盾 塔盾 魔鏡の盾 小盾 兜 頭巾 冠 仮面 鉢金 三角帽 角兜 鎖帷子 板金鎧 革鎧 胸当て 大鎧 鱗鎧 外套鎧 長靴 具足 サンダル 鉄靴 足袋 翼靴 脚絆 指輪 護符の輪 印章 宝玉の指輪 骨の指輪 誓約の指輪 肌着 胴着 法衣 襦袢 絹衣 鎖シャツ 道着 首輪 首飾り チョーカー 勾玉 ロケット 数珠 襟巻 籠手 腕輪 手甲 革手袋 爪甲 数珠腕輪 腕章
+剑,斧,枪,刀,大剑,短剑,战锤,弓,法杖,镰刀,圆盾,大盾,木盾,鸢盾,塔盾,魔镜盾,小盾,头盔,头巾,王冠,面具,护额,尖帽,角盔,锁子甲,板甲,皮甲,胸甲,大铠,鳞甲,披风甲,长靴,具足,凉鞋,铁靴,足袋,翼靴,绑腿,戒指,护符戒,印章,宝石戒,骨戒,誓约戒,内衣,胴衣,法衣,襦袢,丝衣,锁链衫,道服,项圈,项链,颈链,勾玉,吊坠,念珠,围巾,臂铠,手镯,手甲,皮手套,爪套,念珠手链,臂章
+Sword,Axe,Spear,Katana,Greatsword,Dagger,Warhammer,Bow,Staff,Scythe,Buckler,Great Shield,Wood Shield,Kite Shield,Tower Shield,Mirror Shield,Targe,Helmet,Hood,Crown,Mask,Headguard,Pointed Hat,Horned Helm,Chainmail,Plate Armor,Leather Armor,Breastplate,Great Armor,Scale Armor,Cloak Armor,Long Boots,Greaves,Sandals,Iron Boots,Tabi,Winged Boots,Gaiters,Ring,Talisman Ring,Signet,Jewel Ring,Bone Ring,Oath Ring,Undershirt,Doublet,Robe,Underrobe,Silk Garb,Chain Shirt,Gi,Collar,Necklace,Choker,Magatama,Locket,Beads,Scarf,Gauntlets,Bracelet,Hand Guards,Leather Gloves,Claw Guards,Bead Bracelet,Armband
+검,도끼,창,도,대검,단검,전투망치,활,지팡이,낫,원형 방패,대형 방패,나무 방패,연 방패,탑 방패,마경 방패,소형 방패,투구,두건,왕관,가면,이마 보호대,고깔모자,뿔 투구,사슬 갑옷,판금 갑옷,가죽 갑옷,흉갑,대갑주,비늘 갑옷,망토 갑옷,장화,각반 갑주,샌들,철 장화,버선,날개 신발,각반,반지,부적 반지,인장,보석 반지,뼈 반지,서약 반지,속옷,동의,법의,속저고리,비단옷,사슬 셔츠,도복,목걸이,장식 목걸이,초커,곡옥,로켓,염주,목도리,건틀릿,팔찌,손등 보호대,가죽 장갑,손톱 장갑,염주 팔찌,완장
+スライム 大ネズミ ゴブリン 骸骨兵 オーク 亡霊 石像 魔犬 リザードマン 黒騎士
+史莱姆,巨鼠,哥布林,骷髅兵,兽人,亡灵,石像,魔犬,蜥蜴人,黑骑士
+Slime,Giant Rat,Goblin,Skeleton,Orc,Wraith,Statue,Hellhound,Lizardman,Black Knight
+슬라임,큰 쥐,고블린,해골병,오크,망령,석상,마견,리자드맨,흑기사`.split("\n");
+const MAP=new Map(DICT.split("\n").map(l=>{const a=l.split("~");return[a[0],a]}));
+const [rusty,...rest]=IT;MAP.set("錆びた剣",rusty.split("~"));
+NM[0].forEach((k,i)=>MAP.set(k,[k,NM[1][i],NM[2][i]+" ",NM[3][i]+" "]));
+for(let i=0;i<rest.length;i+=4){rest[i].split(" ").forEach((k,n)=>{if(!MAP.has(k)||i)MAP.set(k,MAP.get(k)||[k,...[1,2,3].map(c=>rest[i+c].split(",")[n])])})}
+const ALL=new RegExp([...MAP.keys()].sort((a,b)=>b.length-a.length).map(k=>k.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")).join("|"),"g");
+function tr(x){const c=COL[LANG];if(!c)return x;for(const[re,a]of RX)x=x.replace(re,a[c]);
+  return x.replace(ALL,k=>MAP.get(k)[c]).replace(/ +”/g,"”")}
+const seen=new WeakMap();
+function put(node,key){const cur=key?node.getAttribute(key):node.nodeValue;let m=seen.get(node);
+  if(!m||cur!==m.out)m={ja:cur};m.out=tr(m.ja);seen.set(node,m);if(cur!==m.out){if(key)node.setAttribute(key,m.out);else node.nodeValue=m.out}}
+function walk(){const w=document.createTreeWalker(document.querySelector("main"),4);let n;
+  while(n=w.nextNode())if(!n.parentElement.closest("textarea,[data-raw]"))put(n);put($("code"),"placeholder")}
+function setLang(l,changed){LANG=l;document.documentElement.lang=l;try{localStorage.setItem("mugen-lang",l)}catch(e){}
+  for(const b of $("langs").children)b.setAttribute("aria-pressed",b.dataset.l==l);
+  if(changed){$("log").innerHTML="";$("msg").textContent="";shown="";draw()}walk()}
+for(const b of $("langs").children)b.onclick=()=>setLang(b.dataset.l,true);
+new MutationObserver(walk).observe(document.querySelector("main"),{childList:true,subtree:true,characterData:true});
+setLang(LANG);
 </script>
 </body>
 </html>
